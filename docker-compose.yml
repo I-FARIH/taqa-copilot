@@ -1,0 +1,26 @@
+services:
+  db:
+    # pgvector/pgvector = official postgres image + the pgvector
+    # extension preinstalled (needed for Phase 3 embeddings)
+    image: pgvector/pgvector:pg16
+    container_name: taqa-db
+    environment:
+      POSTGRES_USER: taqa
+      POSTGRES_PASSWORD: taqa_dev_only
+      POSTGRES_DB: taqa
+    ports:
+      - "5432:5432"
+    volumes:
+      - taqa_pgdata:/var/lib/postgresql/data
+      # Files in this folder run automatically on FIRST container start,
+      # in alphabetical order — hence the 01_/02_ prefixes.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taqa -d taqa"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  taqa_pgdata:
