@@ -6,7 +6,7 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 
-# personal study/state files — never publish
+# local notes
 PROGRESS.md
 docs/learning/
 docs/line-by-line/
