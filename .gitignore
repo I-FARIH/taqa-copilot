@@ -5,3 +5,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .DS_Store
+
+# personal study/state files — never publish
+PROGRESS.md
+docs/learning/
+docs/line-by-line/
