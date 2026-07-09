@@ -4,7 +4,12 @@ The golden rule demonstrated here: ALWAYS beat a dumb baseline before
 trusting a fancy model. Our baseline is seasonal-naive ("demand will
 equal last week's same weekday") — surprisingly hard to beat for
 weekly-patterned series. The challenger is a gradient-boosted tree
-ensemble. Both are evaluated on the SAME held-out final 60 days
+ensemble — with one crucial twist: trees cannot extrapolate, so on a
+series growing ~5 %/yr a tree predicting raw GWh caps out at the
+training maximum and loses to the baseline. We therefore predict the
+RATIO of demand to its trailing 7-day mean (a trend-free target) and
+multiply back. Both models are evaluated on the SAME held-out final
+60 days
 (never random-split time series — the model must not peek at the
 future), metrics land in `model_versions`, predictions in `forecasts`.
 
@@ -64,10 +69,12 @@ def train_and_evaluate(db: Session) -> dict:
         algorithm="seasonal_naive_lag7", metrics=baseline_metrics,
     ))
 
-    # Challenger: gradient-boosted trees on calendar + weather + lags
+    # Challenger: gradient-boosted trees on calendar + weather + lags.
+    # Target is demand / roll7, not raw demand — trend-free, so the
+    # tree never has to predict levels it has never seen.
     model = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.06, random_state=42)
-    model.fit(train[FEATURE_COLUMNS], train["demand"])
-    gbm_pred = model.predict(test[FEATURE_COLUMNS])
+    model.fit(train[FEATURE_COLUMNS], train["demand"] / train["roll7"])
+    gbm_pred = model.predict(test[FEATURE_COLUMNS]) * test["roll7"].to_numpy()
     gbm_metrics = {
         "mape_pct": round(mape(actual, gbm_pred), 2),
         "rmse_gwh": round(rmse(actual, gbm_pred), 2),
@@ -122,7 +129,7 @@ def forecast_demand(db: Session, days: int = FORECAST_DAYS) -> dict:
     """
     frame = build_training_frame(db)
     model = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.06, random_state=42)
-    model.fit(frame[FEATURE_COLUMNS], frame["demand"])
+    model.fit(frame[FEATURE_COLUMNS], frame["demand"] / frame["roll7"])
 
     future = _future_national_weather(db, days)
     future = add_weather_features(add_calendar_features(future))
@@ -142,7 +149,8 @@ def forecast_demand(db: Session, days: int = FORECAST_DAYS) -> dict:
         features["lag1"] = demand_history[-1]
         features["lag7"] = demand_history[-7]
         features["roll7"] = float(np.mean(demand_history[-7:]))
-        prediction = float(model.predict(pd.DataFrame([features])[FEATURE_COLUMNS])[0])
+        ratio = float(model.predict(pd.DataFrame([features])[FEATURE_COLUMNS])[0])
+        prediction = ratio * features["roll7"]
         demand_history.append(prediction)  # feeds the next day's lags
         db.add(Forecast(
             model_version_id=version.id, region_id=None, dam_id=None,

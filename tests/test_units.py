@@ -74,3 +74,28 @@ class TestMetrics:
     def test_rmse_zero_when_perfect(self):
         values = np.array([1.0, 2.0, 3.0])
         assert rmse(values, values) == 0.0
+
+
+class TestValidation:
+    def test_pearson_perfect_and_inverse(self):
+        from app.validation import _pearson
+        assert math.isclose(_pearson([1, 2, 3], [2, 4, 6]), 1.0)
+        assert math.isclose(_pearson([1, 2, 3], [6, 4, 2]), -1.0)
+
+    def test_annual_growth_needs_complete_years(self):
+        from app.validation import _annual_growth_pct
+        flat_2023 = {f"2023-{m:02d}": 100.0 for m in range(1, 13)}
+        assert _annual_growth_pct(flat_2023) is None  # single year → no rate
+        grown = flat_2023 | {f"2024-{m:02d}": 110.0 for m in range(1, 13)}
+        assert math.isclose(_annual_growth_pct(grown), 10.0)
+        # a partial year must not count as an endpoint
+        partial = grown | {"2025-01": 500.0}
+        assert math.isclose(_annual_growth_pct(partial), 10.0)
+
+    def test_ember_extract_loads_and_covers_demand(self):
+        from app.validation import EMBER_CSV, load_ember_monthly
+        series = load_ember_monthly(EMBER_CSV)
+        assert "Demand" in series and "Total Generation" in series
+        # TWh → GWh conversion: 2023 demand ≈ 40,600 GWh
+        year_2023 = sum(v for m, v in series["Demand"].items() if m.startswith("2023"))
+        assert 38_000 < year_2023 < 43_000

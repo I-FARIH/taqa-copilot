@@ -6,8 +6,11 @@ Morocco publishes dam fill rates and energy statistics, but not
 through machine-readable APIs. Rather than scrape fragile websites or
 fake provenance, this module *generates* those series from a simple
 physical/behavioural model driven by the REAL weather we ingested,
-calibrated to real public anchor figures (Morocco consumes ~44 TWh/yr
-≈ 120 GWh/day; Al Massira sat near historic lows in 2023–24).
+calibrated to real public anchor figures (Ember's open monthly data
+puts Morocco's 2023 demand at ~40.6 TWh ≈ 111 GWh/day, growing
+~5–6 %/yr through 2025; Al Massira sat near historic lows in 2023–24).
+`python -m app.cli validate` measures the remaining gap to the real
+series — see app/validation.py.
 
 Every generated row carries source = 'synthetic-demo', so nothing in
 the database ever pretends to be real. Real dam data can be imported
@@ -47,8 +50,8 @@ SOURCE_DESCRIPTION = (
     "ingested weather. NOT real measurements — see app/ingestion/synthetic.py."
 )
 
-BASE_DEMAND_GWH = 120.0        # ~44 TWh / 365 days
-ANNUAL_GROWTH = 0.035          # Morocco's demand grows ~3.5 %/yr
+BASE_DEMAND_GWH = 110.0        # Ember 2023: ~40.6 TWh / 365 days, less weather uplift
+ANNUAL_GROWTH = 0.055          # Ember 2023→2025: +5.3 %, +6.6 %
 WEEKDAY_FACTORS = [1.02, 1.03, 1.03, 1.02, 1.00, 0.95, 0.92]  # Mon..Sun
 
 # Starting fill rates reflect the real 2023 drought situation.
@@ -116,9 +119,10 @@ def generate_energy_demand(db: Session) -> int:
 def generate_generation_mix(db: Session) -> int:
     """Monthly generation split (solar/wind/hydro/thermal), in GWh.
 
-    Shares are rough public-report calibrations: wind ~14 %, solar
-    seasonal around ~8 %, hydro crushed by drought (~2 %), thermal
-    the remainder. Total matches the sum of daily demand that month.
+    Shares are calibrated to Ember's real 2023–25 averages: wind ~20 %,
+    solar seasonal around ~5 %, hydro crushed by drought (~2 %),
+    thermal the remainder. Total matches the sum of daily demand that
+    month.
     """
     daily = db.execute(
         select(EnergyReading.period_start, EnergyReading.value)
@@ -140,9 +144,9 @@ def generate_generation_mix(db: Session) -> int:
     rows = []
     for month, total in sorted(monthly_totals.items()):
         # solar peaks in high-irradiance months (March–September)
-        solar_share = 0.055 + 0.035 * math.sin((month.month - 1) / 12 * 2 * math.pi - 1.2) + rng.gauss(0, 0.004)
-        wind_share = 0.14 + rng.gauss(0, 0.012)
-        hydro_share = max(0.004, 0.022 + rng.gauss(0, 0.004))  # drought era
+        solar_share = 0.046 + 0.020 * math.sin((month.month - 1) / 12 * 2 * math.pi - 1.2) + rng.gauss(0, 0.004)
+        wind_share = 0.20 + rng.gauss(0, 0.015)
+        hydro_share = max(0.004, 0.020 + rng.gauss(0, 0.004))  # drought era
         shares = {
             "solar_gwh": max(0.02, solar_share),
             "wind_gwh": max(0.08, wind_share),

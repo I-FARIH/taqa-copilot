@@ -5,6 +5,7 @@
     python -m app.cli import-dams-csv FILE  # real dam readings from CSV
     python -m app.cli ingest-docs           # (re)load knowledge base for RAG
     python -m app.cli train-forecast        # train models + 7-day forecast
+    python -m app.cli validate              # synthetic series vs real Ember data
     python -m app.cli all                   # everything above, in order
 
 Idempotent by design: every step UPSERTs, so re-running is safe.
@@ -28,6 +29,7 @@ def main() -> None:
     csv_parser.add_argument("csv_path", type=Path)
     sub.add_parser("ingest-docs")
     sub.add_parser("train-forecast")
+    sub.add_parser("validate")
     sub.add_parser("all")
     args = parser.parse_args()
 
@@ -69,6 +71,11 @@ def main() -> None:
             forecast = forecast_demand(db)
             for point in forecast["points"]:
                 print(f"  {point['horizon_date']}: {point['predicted_value']} GWh")
+
+        if args.command in ("validate", "all"):
+            from app.validation import print_report, validate_against_ember
+            print("Validating synthetic series against Ember (real, CC BY 4.0)...")
+            print_report(validate_against_ember(db))
     finally:
         db.close()
 
