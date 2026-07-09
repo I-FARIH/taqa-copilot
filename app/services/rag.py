@@ -81,6 +81,10 @@ def ingest_documents(db: Session, folder: Path) -> int:
         document.published_year = int(metadata["published_year"]) if metadata.get("published_year") else None
         document.language = metadata.get("language", "fr")
         document.chunks.clear()  # cascade deletes old chunks on re-ingest
+        # Flush the deletes now: within a single flush SQLAlchemy emits
+        # INSERTs before DELETEs, so re-ingesting would collide on the
+        # (document_id, chunk_index) unique constraint.
+        db.flush()
         for index, content in enumerate(chunk_text(body)):
             document.chunks.append(DocumentChunk(chunk_index=index, content=content))
         count += 1
