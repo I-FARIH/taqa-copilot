@@ -153,12 +153,18 @@ function renderTiles(demand, forecast, dams, models) {
   const next = forecast && forecast.points && forecast.points[0];
   const evalRun = models.find(m => m.metrics && m.metrics.mape_pct !== undefined
                                    && m.algorithm === 'hist_gradient_boosting');
+  const baseRun = models.find(m => m.metrics && m.metrics.mape_pct !== undefined
+                                   && m.algorithm === 'seasonal_naive_lag7');
+  const accuracyHint = evalRun && baseRun
+    ? `gradient boosting vs. ${baseRun.metrics.mape_pct}% MAPE baseline — ` +
+      `${evalRun.metrics.improvement_vs_baseline_pct ?? Math.round((baseRun.metrics.mape_pct - evalRun.metrics.mape_pct) / baseRun.metrics.mape_pct * 1000) / 10}% better`
+    : 'gradient boosting, 60-day holdout';
   const avgFill = dams.reduce((s, d) => s + (d.fill_rate_pct ?? 0), 0) / (dams.length || 1);
   const tiles = [
     ['Latest demand', last ? fmt(last.value) + ' GWh' : '—', last ? last.period_start : ''],
     ['Forecast (next day)', next ? fmt(next.predicted_value) + ' GWh' : 'run train-forecast', next ? next.horizon_date : ''],
     ['Avg dam fill', fmt(avgFill) + ' %', dams.length + ' reservoirs tracked'],
-    ['Model accuracy', evalRun ? evalRun.metrics.mape_pct + ' % MAPE' : '—', 'gradient boosting, 60-day holdout'],
+    ['Model accuracy', evalRun ? evalRun.metrics.mape_pct + ' % MAPE' : '—', accuracyHint],
   ];
   document.getElementById('tiles').innerHTML = tiles.map(([h, v, hint]) => `
     <div class="card tile"><h2>${h}</h2><div class="value">${v}</div>
