@@ -110,9 +110,11 @@ def generate_energy_demand(db: Session) -> int:
         set_={"value": statement.excluded.value, "source_id": statement.excluded.source_id},
     )
     with ingestion_run(db, SOURCE_NAME) as run:
-        result = db.execute(statement)
+        db.execute(statement)
         db.commit()
-        run.rows_upserted = result.rowcount
+        # rowcount is unreliable for multi-row UPSERTs on psycopg, so
+        # count what we sent rather than what the driver reports
+        run.rows_upserted = len(rows)
     return len(rows)
 
 
@@ -165,8 +167,10 @@ def generate_generation_mix(db: Session) -> int:
         constraint="uq_energy_reading",
         set_={"value": statement.excluded.value, "source_id": statement.excluded.source_id},
     )
-    db.execute(statement)
-    db.commit()
+    with ingestion_run(db, SOURCE_NAME) as run:
+        db.execute(statement)
+        db.commit()
+        run.rows_upserted = len(rows)
     return len(rows)
 
 
