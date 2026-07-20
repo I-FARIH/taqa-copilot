@@ -145,14 +145,22 @@ def ask(db: Session, question: str) -> dict:
     sources: list[dict] = []
 
     for _ in range(MAX_TOOL_ROUNDS):
-        response = client.messages.create(
-            model=settings.anthropic_model,
-            max_tokens=4096,
-            thinking={"type": "adaptive"},
-            system=SYSTEM_PROMPT,
-            tools=TOOLS,
-            messages=messages,
-        )
+        try:
+            response = client.messages.create(
+                model=settings.anthropic_model,
+                max_tokens=4096,
+                thinking={"type": "adaptive"},
+                system=SYSTEM_PROMPT,
+                tools=TOOLS,
+                messages=messages,
+            )
+        except anthropic.APIError as exc:
+            return {
+                "answer": f"The copilot is having trouble reaching Claude right now ({exc}). "
+                          "Please try again in a moment.",
+                "tools_used": tools_used,
+                "sources": sources,
+            }
 
         if response.stop_reason == "refusal":
             return {"answer": "I can't help with that request.", "tools_used": tools_used,
