@@ -154,9 +154,9 @@ def ask(db: Session, question: str) -> dict:
                 tools=TOOLS,
                 messages=messages,
             )
-        except anthropic.APIError as exc:
+        except anthropic.APIError:
             return {
-                "answer": f"The copilot is having trouble reaching Claude right now ({exc}). "
+                "answer": "The copilot is having trouble reaching Claude right now. "
                           "Please try again in a moment.",
                 "tools_used": tools_used,
                 "sources": sources,
