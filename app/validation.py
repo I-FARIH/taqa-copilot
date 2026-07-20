@@ -22,7 +22,6 @@ import calendar
 import csv
 import math
 from collections import defaultdict
-from datetime import date
 from pathlib import Path
 
 from sqlalchemy import select
@@ -73,16 +72,24 @@ def _synthetic_monthly_demand(db: Session) -> dict[str, float]:
     }
 
 
-def _synthetic_mix_shares(db: Session) -> dict[str, float]:
-    """Average monthly share per source, from the monthly mix rows."""
+def _synthetic_mix_shares(db: Session, months: set[str]) -> dict[str, float]:
+    """Average monthly share per source, from the monthly mix rows in `months`.
+
+    Windowed to the same overlap as the demand comparison — otherwise this
+    silently averages in synthetic months Ember has no data for yet, which
+    skews the average (solar's share is seasonal) and drifts further every
+    month the synthetic series outruns the Ember extract.
+    """
     rows = db.execute(
         select(EnergyMetric.code, EnergyReading.period_start, EnergyReading.value)
         .join(EnergyMetric)
         .where(EnergyReading.granularity == "monthly")
     ).all()
-    by_month: dict[date, dict[str, float]] = defaultdict(dict)
+    by_month: dict[str, dict[str, float]] = defaultdict(dict)
     for code, month, value in rows:
-        by_month[month][code] = float(value)
+        key = month.strftime("%Y-%m")
+        if key in months:
+            by_month[key][code] = float(value)
     shares: dict[str, list[float]] = defaultdict(list)
     for values in by_month.values():
         total = sum(values.values())
@@ -147,7 +154,7 @@ def validate_against_ember(db: Session, csv_path: Path = EMBER_CSV) -> dict:
     # Fuel-mix shares over the same overlap window.
     total_gen = ember["Total Generation"]
     mix = {}
-    our_shares = _synthetic_mix_shares(db)
+    our_shares = _synthetic_mix_shares(db, set(months))
     for code, ember_vars in MIX_PAIRS:
         real_share = [
             sum(ember[v].get(m, 0.0) for v in ember_vars) / total_gen[m]
