@@ -93,16 +93,30 @@ def train_and_evaluate(db: Session) -> dict:
     return {"baseline": baseline_metrics, "gbm": gbm_metrics, "model_version_id": version.id}
 
 
-def _future_national_weather(db: Session, days: int) -> pd.DataFrame:
-    """Average REAL Open-Meteo forecasts across our city locations."""
+def _national_weather_outlook(db: Session, start_after: date, days_ahead: int) -> pd.DataFrame:
+    """Real Open-Meteo weather for every day after `start_after`, through
+    `days_ahead` days beyond today — backfill (recent past) and forecast
+    (future) in one continuous, gap-free series, averaged across cities.
+
+    The archive weather feeding `build_training_frame` always lags several
+    days behind today (see ARCHIVE_LAG_DAYS), so `start_after` (the last
+    day with real data) is itself several days in the past. Backfilling
+    that gap with real recent-past weather — rather than jumping straight
+    to "tomorrow" — keeps the recursive lag1/lag7/roll7 features aligned
+    with what the model was actually trained on.
+    """
     cities = list(db.scalars(select(Location).where(Location.kind == "city")))
+    past_days = max(0, (date.today() - start_after).days)
     per_day: dict[date, list[tuple[float, float, float]]] = {}
     for city in cities:
-        payload = fetch_forecast_daily(float(city.latitude), float(city.longitude), days=days + 1)
+        payload = fetch_forecast_daily(
+            float(city.latitude), float(city.longitude),
+            days=days_ahead + 1, past_days=past_days,
+        )
         daily = payload["daily"]
         for i, day_string in enumerate(daily["time"]):
             day = date.fromisoformat(day_string)
-            if day <= date.today():
+            if day <= start_after:
                 continue
             per_day.setdefault(day, []).append((
                 daily["temperature_2m_max"][i],
@@ -117,7 +131,7 @@ def _future_national_weather(db: Session, days: int) -> pd.DataFrame:
             "precip": float(np.mean([v[2] for v in values])),
         }
         for day, values in sorted(per_day.items())
-    ][:days]
+    ]
     return pd.DataFrame(rows)
 
 
@@ -125,14 +139,20 @@ def forecast_demand(db: Session, days: int = FORECAST_DAYS) -> dict:
     """Retrain on ALL history, then predict `days` future days.
 
     Multi-step forecasting is recursive: the prediction for tomorrow
-    becomes the lag1 feature for the day after, and so on.
+    becomes the lag1 feature for the day after, and so on. Because the
+    last real data point is itself several days behind today (weather
+    archive lag), we first recurse through that gap using real recent-
+    past weather to catch lag1/lag7/roll7 up to today — those backfill
+    days are never persisted or returned, only the `days` requested
+    beyond today are.
     """
     frame = build_training_frame(db)
     model = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.06, random_state=42)
     model.fit(frame[FEATURE_COLUMNS], frame["demand"] / frame["roll7"])
 
-    future = _future_national_weather(db, days)
-    future = add_weather_features(add_calendar_features(future))
+    last_known_day = frame["ds"].max()
+    outlook = _national_weather_outlook(db, last_known_day, days)
+    outlook = add_weather_features(add_calendar_features(outlook))
 
     version = ModelVersion(
         name="demand-gbm", target="energy_demand",
@@ -144,7 +164,7 @@ def forecast_demand(db: Session, days: int = FORECAST_DAYS) -> dict:
 
     demand_history = list(frame["demand"])
     points = []
-    for _, row in future.iterrows():
+    for _, row in outlook.iterrows():
         features = row.to_dict()
         features["lag1"] = demand_history[-1]
         features["lag7"] = demand_history[-7]
@@ -152,12 +172,18 @@ def forecast_demand(db: Session, days: int = FORECAST_DAYS) -> dict:
         ratio = float(model.predict(pd.DataFrame([features])[FEATURE_COLUMNS])[0])
         prediction = ratio * features["roll7"]
         demand_history.append(prediction)  # feeds the next day's lags
+
+        if features["ds"] <= date.today():
+            continue  # backfill day: only needed to re-align the lag features
+
         db.add(Forecast(
             model_version_id=version.id, region_id=None, dam_id=None,
             horizon_date=features["ds"],
             predicted_value=Decimal(str(round(prediction, 3))), unit="GWh",
         ))
         points.append({"horizon_date": features["ds"], "predicted_value": round(prediction, 3)})
+        if len(points) >= days:
+            break
 
     db.commit()
     return {"model_version_id": version.id, "points": points}

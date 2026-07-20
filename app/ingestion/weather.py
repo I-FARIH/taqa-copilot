@@ -52,10 +52,13 @@ def fetch_archive_daily(lat: float, lon: float, start: date, end: date) -> dict:
     })
 
 
-def fetch_forecast_daily(lat: float, lon: float, days: int = 7) -> dict:
+def fetch_forecast_daily(lat: float, lon: float, days: int = 7, past_days: int = 0) -> dict:
+    """`past_days` pulls recent-past weather alongside the forecast —
+    used to backfill the gap between the archive's lag and today."""
     return _get(FORECAST_URL, {
         "latitude": lat, "longitude": lon,
-        "daily": DAILY_VARS, "forecast_days": days, "timezone": "UTC",
+        "daily": DAILY_VARS, "forecast_days": days, "past_days": past_days,
+        "timezone": "UTC",
     })
 
 
