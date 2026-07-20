@@ -142,10 +142,14 @@ async function boot() {
   renderTiles(demand, forecast, dams, models);
   renderDemandChart(demand, forecast && forecast.points ? forecast : null);
   renderDams(dams);
-  renderMix(await api('/energy/solar_gwh?granularity=monthly&days=370'),
-            await api('/energy/wind_gwh?granularity=monthly&days=370'),
-            await api('/energy/hydro_gwh?granularity=monthly&days=370'),
-            await api('/energy/thermal_gwh?granularity=monthly&days=370'));
+
+  const [solar, wind, hydro, thermal] = await Promise.all([
+    api('/energy/solar_gwh?granularity=monthly&days=370'),
+    api('/energy/wind_gwh?granularity=monthly&days=370'),
+    api('/energy/hydro_gwh?granularity=monthly&days=370'),
+    api('/energy/thermal_gwh?granularity=monthly&days=370'),
+  ]);
+  renderMix(solar, wind, hydro, thermal);
 }
 
 function renderTiles(demand, forecast, dams, models) {
