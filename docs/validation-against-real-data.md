@@ -26,10 +26,10 @@ Demand vs Ember (real):
   annual growth:         synthetic 5.4%/yr vs real 6.1%/yr
 
 Generation-mix shares (avg over the same window):
-  solar    synthetic   4.6%   real   4.6%
-  wind     synthetic  19.9%   real  20.6%
-  hydro    synthetic   2.0%   real   2.0%
-  thermal  synthetic  73.5%   real  72.8%
+  solar    synthetic   4.5%   real   4.6%
+  wind     synthetic  19.8%   real  20.6%
+  hydro    synthetic   2.1%   real   2.0%
+  thermal  synthetic  73.7%   real  72.8%
 ```
 
 ## How the calibration was corrected
@@ -77,6 +77,6 @@ MAPE): trees cannot extrapolate, so on a growing series a tree
 predicting raw GWh caps out at the training maximum. The fix — predict
 the ratio of demand to its trailing 7-day mean and multiply back
 (`app/ml/train.py`) — made the target trend-free and restored a clear
-win (~2.9% vs ~3.4% on the latest run; exact figures shift with the
+win (~3.1% vs ~4.2% on the latest run; exact figures shift with the
 ingestion window and are versioned in `model_versions`). A textbook
 example of why you validate your data *and* keep a baseline.

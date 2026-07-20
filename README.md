@@ -26,10 +26,10 @@ citation-grounded GenAI copilot — on a FastAPI + PostgreSQL backend.
   `docs/validation-against-real-data.md`.
 - **Forecasts demand 7 days ahead**: gradient boosting on calendar,
   weather, and lag features, predicting a trend-free target (ratio to
-  the trailing 7-day mean) so the trees never extrapolate — **~2.9% MAPE
-  vs ~3.4% for a seasonal-naive baseline (~15% error reduction)** on a
+  the trailing 7-day mean) so the trees never extrapolate — **~3.1% MAPE
+  vs ~4.2% for a seasonal-naive baseline (~25% error reduction)** on a
   60-day chronological holdout, using real Open-Meteo forecast weather
-  for future days. Exact figures shift slightly as new weather days are
+  for future days. Exact figures shift as new weather days are
   ingested; every trained model's metrics are versioned in the
   database. What that gap is worth in MW and dirhams:
   `docs/business-case.md`.
