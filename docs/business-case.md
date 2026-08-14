@@ -1,8 +1,11 @@
-# What is a one-point MAPE improvement worth?
+# What is half a MAPE point worth?
 
-The README reports the forecasting result as "~3.1% MAPE vs ~4.2% for
-the baseline" (exact figures per run are versioned in
-`model_versions`; the run used below scored 3.11% vs 4.15%). This page
+The README reports the forecasting result as "2.87% MAPE vs 3.44% for
+the baseline" — the figures below use that same run (2026-08-14,
+`model_versions` id 23). Every run's metrics are versioned in
+`model_versions`, and they move as the ingestion window advances, so
+re-derive this page after a retrain rather than trusting the numbers
+in place. This page
 translates that into operational and monetary
 terms — the "so what" a decision-maker will ask
 for. It is an **illustrative sizing exercise**: the demand series is
@@ -14,13 +17,13 @@ be challenged line by line.
 | Quantity | Value | Source |
 |---|---|---|
 | Morocco electricity demand, 2025 | ~45.6 TWh/yr ≈ 125 GWh/day | Ember (real), `data/samples/` |
-| Baseline forecast error (seasonal naive) | 4.15% MAPE | 60-day holdout, `model_versions` |
-| Model forecast error (GBM, trend-free target) | 3.11% MAPE | same holdout |
-| Error reduction | **1.04 points ≈ 1.3 GWh/day ≈ 475 GWh/yr** | 1.04% × 125 GWh/day |
+| Baseline forecast error (seasonal naive) | 3.44% MAPE | 60-day holdout, `model_versions` id 23 |
+| Model forecast error (GBM, trend-free target) | 2.87% MAPE | same holdout |
+| Error reduction | **0.57 points ≈ 0.71 GWh/day ≈ 260 GWh/yr** | 0.57% × 125 GWh/day |
 
-For scale: 475 GWh is roughly the annual consumption of a Moroccan city
-of ~400,000 people, and 1.04% of Morocco's ~7.9 GW record peak load is
-**~80 MW** of reserve capacity that no longer has to cover forecast
+For scale: 260 GWh is roughly the annual consumption of a Moroccan city
+of ~220,000 people, and 0.57% of Morocco's ~7.9 GW record peak load is
+**~45 MW** of reserve capacity that no longer has to cover forecast
 uncertainty.
 
 ## From energy to dirhams
@@ -38,14 +41,14 @@ Assumptions (each one adjustable):
 - Share of avoided error that would actually have incurred the premium:
   **50%** (some misses net out within the day or fall in low-cost hours).
 
-**Estimated value: 475,000 MWh × 50% × 200–400 MAD/MWh ≈ 48–95 MMAD/yr
-(~$5–10M/yr)** from the forecasting improvement alone — against a
+**Estimated value: 260,000 MWh × 50% × 200–400 MAD/MWh ≈ 26–52 MMAD/yr
+(~$2.6–5.2M/yr)** from the forecasting improvement alone — against a
 marginal cost of near zero once the data pipeline exists, since the
 model is scikit-learn on features already in the database.
 
 Sensitivity: the estimate scales linearly in both assumptions. Even the
 most conservative corner (100 MAD/MWh premium, 25% incidence) is still
-~12 MMAD/yr; demand growth of ~6%/yr (real, Ember) grows the base every
+~6.5 MMAD/yr; demand growth of ~6%/yr (real, Ember) grows the base every
 year.
 
 ## Value beyond the forecast number

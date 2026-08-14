@@ -4,10 +4,12 @@ Run with: .venv/bin/pytest
 """
 
 import math
+from contextlib import contextmanager
 from datetime import date
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from app.ml.features import add_calendar_features, add_weather_features
 from app.ml.train import mape, rmse
@@ -99,3 +101,261 @@ class TestValidation:
         # TWh → GWh conversion: 2023 demand ≈ 40,600 GWh
         year_2023 = sum(v for m, v in series["Demand"].items() if m.startswith("2023"))
         assert 38_000 < year_2023 < 43_000
+
+
+class TestHealthEndpoint:
+    """The readiness probe must answer, not crash, when Postgres is down.
+
+    Both cases run without a real database: the dependency is overridden
+    with a stub session, so these stay in the unit suite.
+    """
+
+    @staticmethod
+    @contextmanager
+    def _client(execute):
+        """Yield a TestClient whose get_db returns a stub running `execute`."""
+        from fastapi.testclient import TestClient
+
+        from app.database import get_db
+        from app.main import app
+
+        class StubSession:
+            def execute(self, *args, **kwargs):
+                return execute()
+
+        app.dependency_overrides[get_db] = StubSession
+        try:
+            yield TestClient(app)
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_healthy_when_database_answers(self):
+        with self._client(lambda: None) as client:
+            response = client.get("/api/health")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "database": "ok"}
+
+    def test_degraded_when_database_is_unreachable(self):
+        from sqlalchemy.exc import OperationalError
+
+        def boom():
+            raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+
+        with self._client(boom) as client:
+            response = client.get("/api/health")
+        assert response.status_code == 503
+        assert response.json() == {"status": "degraded", "database": "unreachable"}
+        # the driver's message must not leak to the caller
+        assert "connection refused" not in response.text
+
+
+class TestCopilotProviderSelection:
+    """LLM_PROVIDER routes the loop; each provider guards its own key.
+
+    No network and no database: the no-key guard returns before either is
+    touched, which is exactly the path a fresh clone hits.
+    """
+
+    @staticmethod
+    def _settings(**overrides):
+        from app.config import Settings
+        defaults = {"gemini_api_key": "", "anthropic_api_key": ""}
+        # _env_file=None keeps a developer's real .env out of the test: once a
+        # key is pasted there, these assertions must not start passing (or
+        # failing) for reasons that have nothing to do with the code.
+        return Settings(_env_file=None, **(defaults | overrides))
+
+    def test_defaults_to_gemini(self):
+        assert self._settings().llm_provider == "gemini"
+
+    def test_gemini_without_key_explains_itself(self):
+        from app.services.copilot import _ask_gemini
+        result = _ask_gemini(None, "dam status?", self._settings())
+        assert "GEMINI_API_KEY" in result["answer"]
+        assert "aistudio.google.com" in result["answer"]
+        assert result["tools_used"] == [] and result["sources"] == []
+
+    def test_claude_without_key_explains_itself(self):
+        from app.services.copilot import _ask_claude
+        result = _ask_claude(None, "dam status?", self._settings(llm_provider="claude"))
+        assert "ANTHROPIC_API_KEY" in result["answer"]
+        assert "console.anthropic.com" in result["answer"]
+
+    def test_ask_dispatches_on_provider(self, monkeypatch):
+        from app.config import Settings
+        from app.services import copilot
+
+        seen = []
+        monkeypatch.setattr(copilot, "_ask_gemini",
+                            lambda db, q, s: seen.append("gemini") or {"answer": ""})
+        monkeypatch.setattr(copilot, "_ask_claude",
+                            lambda db, q, s: seen.append("claude") or {"answer": ""})
+
+        for provider in ("gemini", "claude"):
+            monkeypatch.setattr(copilot, "get_settings",
+                                lambda p=provider: Settings(_env_file=None, llm_provider=p))
+            copilot.ask(None, "q")
+        assert seen == ["gemini", "claude"]
+
+    def test_tool_schemas_convert_to_gemini_declarations_unchanged(self):
+        """The existing Anthropic tool schemas are reused verbatim."""
+        from google.genai import types
+
+        from app.services.copilot import TOOLS
+        for tool in TOOLS:
+            decl = types.FunctionDeclaration(
+                name=tool["name"], description=tool["description"],
+                parameters_json_schema=tool["input_schema"],
+            )
+            assert decl.name == tool["name"]
+            assert decl.parameters_json_schema == tool["input_schema"]
+
+
+class TestGeminiRetry:
+    """Transient 503/429 must be retried; real errors must surface at once."""
+
+    @staticmethod
+    def _client(codes):
+        """A fake client failing with `codes` in order, then succeeding."""
+        from google.genai import errors
+
+        calls = {"n": 0}
+
+        class Models:
+            def generate_content(self, **kwargs):
+                i = calls["n"]
+                calls["n"] += 1
+                if i < len(codes):
+                    raise errors.APIError(codes[i], {"error": {"message": "boom"}})
+                return "OK"
+
+        class Client:
+            models = Models()
+
+        return Client(), calls
+
+    def _settings(self, fallbacks=""):
+        from app.config import Settings
+        return Settings(_env_file=None, gemini_model="m",
+                        gemini_fallback_models=fallbacks)
+
+    def test_retries_transient_then_succeeds(self, monkeypatch):
+        """5xx is capacity, not quota — the same model is worth retrying."""
+        from app.services import copilot
+        monkeypatch.setattr(copilot.time, "sleep", lambda s: None)
+        client, calls = self._client([503, 500])
+        assert copilot._generate_with_retry(client, self._settings(), [], None) == "OK"
+        assert calls["n"] == 3  # two failures, one success
+
+    def test_quota_error_does_not_burn_retries_on_a_dead_model(self, monkeypatch):
+        """With no fallback configured, 429 should fail fast, not retry 3x."""
+        from google.genai import errors
+
+        from app.services import copilot
+        monkeypatch.setattr(copilot.time, "sleep", lambda s: None)
+        client, calls = self._client([429, 429, 429])
+        with pytest.raises(errors.APIError):
+            copilot._generate_with_retry(client, self._settings(), [], None)
+        assert calls["n"] == 1
+
+    def test_gives_up_after_the_attempt_limit(self, monkeypatch):
+        from google.genai import errors
+
+        from app.services import copilot
+        monkeypatch.setattr(copilot.time, "sleep", lambda s: None)
+        client, calls = self._client([503, 503, 503])
+        with pytest.raises(errors.APIError):
+            copilot._generate_with_retry(client, self._settings(), [], None)
+        assert calls["n"] == copilot._RETRY_ATTEMPTS
+
+    def test_does_not_retry_a_real_error(self, monkeypatch):
+        from google.genai import errors
+
+        from app.services import copilot
+        monkeypatch.setattr(copilot.time, "sleep", lambda s: None)
+        client, calls = self._client([400])  # malformed request — retrying hides it
+        with pytest.raises(errors.APIError):
+            copilot._generate_with_retry(client, self._settings(), [], None)
+        assert calls["n"] == 1
+
+    def test_quota_exhaustion_fails_over_to_the_next_model(self, monkeypatch):
+        """429 is per-model-per-day, so the only useful move is another model."""
+        from app.services import copilot
+        monkeypatch.setattr(copilot.time, "sleep", lambda s: None)
+
+        used = []
+
+        class Models:
+            def generate_content(self, **kwargs):
+                used.append(kwargs["model"])
+                if kwargs["model"] == "m":
+                    from google.genai import errors
+                    raise errors.APIError(429, {"error": {"message": "quota"}})
+                return "OK"
+
+        class Client:
+            models = Models()
+
+        settings = self._settings(fallbacks="backup-1,backup-2")
+        assert copilot._generate_with_retry(Client(), settings, [], None) == "OK"
+        # exhausted model tried once (no pointless retries), then failover
+        assert used == ["m", "backup-1"]
+
+    def test_retired_model_also_fails_over(self, monkeypatch):
+        """404 surfaces at call time when Google retires a model."""
+        from app.services import copilot
+        monkeypatch.setattr(copilot.time, "sleep", lambda s: None)
+        client, calls = self._client([404])
+        settings = self._settings(fallbacks="backup-1")
+        assert copilot._generate_with_retry(client, settings, [], None) == "OK"
+        assert calls["n"] == 2
+
+    def test_raises_when_every_model_is_exhausted(self, monkeypatch):
+        from google.genai import errors
+
+        from app.services import copilot
+        monkeypatch.setattr(copilot.time, "sleep", lambda s: None)
+        client, calls = self._client([429, 429, 429])
+        settings = self._settings(fallbacks="backup-1,backup-2")
+        with pytest.raises(errors.APIError):
+            copilot._generate_with_retry(client, settings, [], None)
+        assert calls["n"] == 3  # one attempt per model, no wasted retries
+
+    def test_model_chain_deduplicates(self):
+        settings = self._settings(fallbacks="m,backup-1,backup-1")
+        assert settings.gemini_model_chain == ["m", "backup-1"]
+
+
+class TestCheckLLMPreflight:
+    """`python -m app.cli check-llm` gates a demo, so its exit code matters."""
+
+    def test_reports_failure_when_gemini_key_missing(self, monkeypatch, capsys):
+        from app.cli import check_llm
+        from app.config import Settings
+
+        monkeypatch.setattr("app.config.get_settings",
+                            lambda: Settings(_env_file=None, llm_provider="gemini",
+                                             gemini_api_key=""))
+        assert check_llm() == 1
+        assert "GEMINI_API_KEY is empty" in capsys.readouterr().out
+
+    def test_reports_failure_when_claude_key_missing(self, monkeypatch, capsys):
+        from app.cli import check_llm
+        from app.config import Settings
+
+        monkeypatch.setattr("app.config.get_settings",
+                            lambda: Settings(_env_file=None, llm_provider="claude",
+                                             anthropic_api_key=""))
+        assert check_llm() == 1
+        assert "ANTHROPIC_API_KEY is empty" in capsys.readouterr().out
+
+    def test_claude_with_key_passes_without_probing(self, monkeypatch, capsys):
+        """Claude is paid, so there is no free-tier cap to probe for."""
+        from app.cli import check_llm
+        from app.config import Settings
+
+        monkeypatch.setattr("app.config.get_settings",
+                            lambda: Settings(_env_file=None, llm_provider="claude",
+                                             anthropic_api_key="sk-ant-fake"))
+        assert check_llm() == 0
+        assert "provider: claude" in capsys.readouterr().out

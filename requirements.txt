@@ -17,7 +17,8 @@ httpx>=0.27
 pandas>=2.2
 scikit-learn>=1.5
 
-# GenAI copilot
+# GenAI copilot — either provider satisfies the loop; LLM_PROVIDER picks one
+google-genai>=1.0
 anthropic>=0.40
 
 # Dev / test

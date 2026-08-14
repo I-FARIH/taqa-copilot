@@ -1,0 +1,31 @@
+[tool.ruff]
+# The codebase is hand-wrapped at ~100 columns, not ruff's default 88.
+# Setting it here means `ruff check` measures against the style the code
+# is actually written in rather than a default nobody chose.
+line-length = 100
+
+[tool.ruff.lint]
+# E4 imports · E7 statements · E9 syntax/IO · F pyflakes · I import order
+select = ["E4", "E7", "E9", "F", "I"]
+
+# ---------------------------------------------------------------------------
+# `ruff format` is deliberately NOT used on this project.
+#
+# This is a decision, not an oversight — worth recording so nobody
+# (including future me) wastes time wondering whether the code is
+# unformatted by accident.
+#
+# Reason: docs/ and ../taqa-notes/line-by-line/ explain this codebase line
+# by line for learning, quoting real source lines verbatim. Running
+# `ruff format` rewrites ~580 lines, and a measured 66 of those are lines
+# quoted directly in those notes — every one would have to be re-synced by
+# hand, with no behavioural benefit whatsoever.
+#
+# What replaces it: `ruff check` runs in CI and catches the things that
+# actually matter (unused imports, undefined names, import order, real
+# errors). Layout stays hand-maintained and consistent with the prose that
+# explains it.
+#
+# If the teaching notes are ever retired, delete this comment and run
+# `ruff format app tests` in a single dedicated commit.
+# ---------------------------------------------------------------------------

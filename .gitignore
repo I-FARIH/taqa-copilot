@@ -6,7 +6,15 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 
-# local notes
+# Personal study and defense material — kept out of the public repo.
+# The learning notes now live in ../taqa-notes/; the rules below stay as
+# guards in case anything is ever written back into these paths.
 PROGRESS.md
 docs/learning/
 docs/line-by-line/
+
+# Capstone deck and defense script. This lived in .git/info/exclude, which
+# is local-only and does not survive a fresh clone — a re-clone would have
+# started tracking it. Keep it here so the rule travels with the repo.
+docs/presentation/
+~$*.pptx

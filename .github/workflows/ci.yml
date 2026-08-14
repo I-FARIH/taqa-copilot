@@ -8,6 +8,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    # 3.12 is the deployment target; 3.14 is what the project is developed on
+    # locally. Testing both keeps a version-specific break from hiding until
+    # it reaches the other environment.
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+
     # Spin up the same pgvector Postgres the app uses locally, so the
     # integration tests run against a real database in CI too.
     services:
@@ -27,7 +35,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Install dependencies

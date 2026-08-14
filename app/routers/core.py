@@ -6,7 +6,9 @@ app/services/stats.py.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import schemas
@@ -18,9 +20,22 @@ router = APIRouter()
 
 
 @router.get("/health", tags=["system"])
-def health(db: Session = Depends(get_db)) -> dict:
-    db.execute(text("SELECT 1"))  # raises if the database is unreachable
-    return {"status": "ok"}
+def health(db: Session = Depends(get_db)):
+    """Readiness probe: reports database reachability instead of crashing.
+
+    A monitoring probe needs a structured answer, not a stack trace, so an
+    unreachable database returns 503 with the same shape as the healthy
+    response. The driver's error text is deliberately not echoed back — it
+    can carry connection details a public endpoint should not expose.
+    """
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "degraded", "database": "unreachable"},
+        )
+    return {"status": "ok", "database": "ok"}
 
 
 @router.get("/regions", response_model=list[schemas.RegionOut], tags=["reference"])

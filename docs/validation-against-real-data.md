@@ -77,6 +77,6 @@ MAPE): trees cannot extrapolate, so on a growing series a tree
 predicting raw GWh caps out at the training maximum. The fix — predict
 the ratio of demand to its trailing 7-day mean and multiply back
 (`app/ml/train.py`) — made the target trend-free and restored a clear
-win (~3.1% vs ~4.2% on the latest run; exact figures shift with the
+win (2.87% vs 3.44% as of the run of 2026-08-14, `model_versions` id 23; figures shift with the
 ingestion window and are versioned in `model_versions`). A textbook
 example of why you validate your data *and* keep a baseline.
