@@ -111,11 +111,21 @@ def _run_tool(db: Session, name: str, tool_input: dict, sources: list[dict]) -> 
     if name == "get_dam_status":
         return json.dumps(stats.dam_status(db), default=str)
     if name == "get_energy_series":
+        # Clamp to the same bounds the HTTP endpoint enforces via
+        # Query(ge=1, le=2000). Tool arguments are model-generated, so this
+        # is an untrusted boundary just like a request parameter — and
+        # without the clamp an absurd value raises OverflowError inside
+        # timedelta rather than returning data.
+        try:
+            days = int(tool_input.get("days", 120))
+        except (TypeError, ValueError):
+            days = 120
+        days = max(1, min(days, 2000))
         series = stats.energy_series(
             db,
             metric_code=tool_input["metric"],
             granularity=tool_input["granularity"],
-            days=int(tool_input.get("days", 120)),
+            days=days,
         )
         return json.dumps(series, default=str) if series else "unknown metric"
     if name == "get_demand_forecast":

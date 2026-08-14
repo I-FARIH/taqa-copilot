@@ -359,3 +359,38 @@ class TestCheckLLMPreflight:
                                              anthropic_api_key="sk-ant-fake"))
         assert check_llm() == 0
         assert "provider: claude" in capsys.readouterr().out
+
+
+class TestToolArgumentClamping:
+    """Tool arguments come from the model — an untrusted boundary."""
+
+    @staticmethod
+    def _capture_days():
+        """Return (runner, calls) where calls records the days passed through."""
+        from app.services import copilot
+
+        calls = []
+
+        class FakeStats:
+            @staticmethod
+            def energy_series(db, metric_code, granularity, days):
+                calls.append(days)
+                return {"points": []}
+
+        return copilot, FakeStats, calls
+
+    @pytest.mark.parametrize("given,expected", [
+        (120, 120),          # normal
+        (10**9, 2000),       # would OverflowError inside timedelta
+        (-5, 1),             # nonsense low
+        (0, 1),              # off-by-one at the floor
+        (2001, 2000),        # just over the HTTP endpoint's ceiling
+        ("abc", 120),        # non-numeric -> default
+        (None, 120),         # explicit null -> default
+    ])
+    def test_days_is_clamped(self, monkeypatch, given, expected):
+        copilot, FakeStats, calls = self._capture_days()
+        monkeypatch.setattr(copilot, "stats", FakeStats)
+        copilot._run_tool(None, "get_energy_series",
+                          {"metric": "demand_gwh", "granularity": "daily", "days": given}, [])
+        assert calls == [expected]
