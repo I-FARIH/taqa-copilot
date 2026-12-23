@@ -50,6 +50,29 @@ jobs:
       - name: Load knowledge base (needed by document API tests)
         run: python -m app.cli ingest-docs
 
+      # The /forecasts tests assert on trained models, so CI has to train them.
+      # It uses a saved copy of the real Open-Meteo weather: the live API times
+      # out from CI runners, and tests should not depend on a third party.
+      - name: Load weather sample and train models (needed by forecast API tests)
+        run: |
+          gunzip -c data/samples/open_meteo_weather.csv.gz > /tmp/weather.csv
+          psql postgresql://taqa:taqa_dev_only@localhost:5432/taqa -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TEMP TABLE w (location text, observed_on date, temp_min_c numeric,
+            temp_max_c numeric, precipitation_mm numeric, wind_speed_max_kmh numeric);
+          \copy w FROM '/tmp/weather.csv' CSV HEADER
+          INSERT INTO weather_observations (location_id, source_id, observed_on,
+            temp_min_c, temp_max_c, precipitation_mm, wind_speed_max_kmh)
+          SELECT l.id, s.id, w.observed_on, w.temp_min_c, w.temp_max_c,
+            w.precipitation_mm, w.wind_speed_max_kmh
+          FROM w JOIN locations l ON l.name = w.location
+          JOIN data_sources s ON s.name = 'open-meteo';
+          SQL
+          python -m app.cli generate-synthetic
+          python -c "
+          from app.database import SessionLocal
+          from app.ml.train import train_and_evaluate
+          print(train_and_evaluate(SessionLocal()))"
+
       - name: Lint
         run: ruff check app tests
 
