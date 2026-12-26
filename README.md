@@ -1,7 +1,7 @@
 # ⚡ TAQA Copilot
 
 **AI decision-intelligence platform for Morocco's energy & water sector.**
-Real weather ingestion, demand forecasting that beats its baseline, and a
+Real weather ingestion, demand forecasting measured against a baseline, and a
 citation-grounded GenAI copilot — on a FastAPI + PostgreSQL backend.
 
 > Capstone project · Python 3.12+ · FastAPI · PostgreSQL (pgvector) ·
@@ -26,10 +26,14 @@ citation-grounded GenAI copilot — on a FastAPI + PostgreSQL backend.
   `docs/validation-against-real-data.md`.
 - **Forecasts demand 7 days ahead**: gradient boosting on calendar,
   weather, and lag features, predicting a trend-free target (ratio to
-  the trailing 7-day mean) so the trees never extrapolate — **2.87% MAPE
-  vs 3.44% for a seasonal-naive baseline (16.6% error reduction)** on a
-  60-day chronological holdout, using real Open-Meteo forecast weather
-  for future days. *Figures as of the run of 2026-08-14
+  the trailing 7-day mean) so the trees never extrapolate. **One day
+  ahead, it scores 2.87% MAPE vs 3.44% for a seasonal-naive baseline
+  (16.6% error reduction)** on a 60-day chronological holdout. Future
+  days use real Open-Meteo forecast weather. **Known limitation:** that
+  score is not the 7-day accuracy. The 7-day forecast is recursive, so
+  errors accumulate: replayed over the same holdout, it averages about
+  4.0% MAPE vs 3.5% for the baseline, and beats it only 1–2 days ahead.
+  Next step: a direct model per horizon. *Figures as of the run of 2026-08-14
   (`model_versions` id 23).* They shift as new weather days are
   ingested — the holdout window moves with them — so every trained
   model's metrics are versioned in the database rather than fixed
